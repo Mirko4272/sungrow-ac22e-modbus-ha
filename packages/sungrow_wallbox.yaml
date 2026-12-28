@@ -1,0 +1,177 @@
+# Sungrow AC22E-01 wallbox (+ charging mode from the Sungrow hybrid inverter)
+# Home Assistant package, READ-ONLY: this config never writes to the wallbox or inverter.
+#
+# Tested on: AC22E-01, firmware LE-01.1E1.001.901.25, Home Assistant 2026.12,
+#            wallbox in WLAN, connected to a Sungrow SH hybrid inverter via RS485.
+#
+# 1. Replace WALLBOX_IP and INVERTER_LAN_IP below.
+# 2. Put this file into /config/packages/ (or include it as a package).
+# 3. Check config, restart.
+#
+# Register numbers are the addresses as used by Home Assistant (0-based).
+# Registers marked "unconfirmed" were 0 while idle and still need a charging session to verify.
+modbus:
+  - name: sungrow_wallbox
+    type: tcp
+    host: WALLBOX_IP          # e.g. 192.168.1.50 - the wallbox itself, plain Modbus TCP
+    port: 502
+    timeout: 5
+    delay: 1
+    sensors:
+      # Total energy meter of the wallbox - stable source for utility_meter
+      - name: Wallbox energy total
+        unique_id: sungrow_wallbox_energy_total
+        device_address: 2
+        address: 21299
+        input_type: input
+        data_type: uint32
+        swap: word            # low word first
+        scale: 0.001          # Wh -> kWh
+        precision: 2
+        unit_of_measurement: kWh
+        device_class: energy
+        state_class: total_increasing
+        scan_interval: 60
+      # Polled every 15 s - also keeps the connection alive
+      # (the wallbox is reported to drop idle Modbus connections after ~60 s)
+      - name: Wallbox charging power
+        unique_id: sungrow_wallbox_power
+        device_address: 2
+        address: 21307
+        input_type: input
+        data_type: uint32
+        swap: word
+        unit_of_measurement: W
+        device_class: power
+        state_class: measurement
+        scan_interval: 15
+      - name: Wallbox session energy          # unconfirmed
+        unique_id: sungrow_wallbox_session_energy
+        device_address: 2
+        address: 21309
+        input_type: input
+        data_type: uint32
+        swap: word
+        scale: 0.001
+        precision: 2
+        unit_of_measurement: kWh
+        device_class: energy
+        state_class: total
+        scan_interval: 30
+      - name: Wallbox state code              # 1 = idle confirmed, others from register list
+        unique_id: sungrow_wallbox_state_code
+        device_address: 2
+        address: 21316
+        input_type: input
+        data_type: uint16
+        scan_interval: 30
+      - name: Wallbox available current
+        unique_id: sungrow_wallbox_available_current
+        device_address: 2
+        address: 21321
+        input_type: input
+        data_type: uint16
+        scale: 0.1
+        precision: 1
+        unit_of_measurement: A
+        device_class: current
+        scan_interval: 60
+      - name: Wallbox current L1              # unconfirmed
+        unique_id: sungrow_wallbox_current_l1
+        device_address: 2
+        address: 21302
+        input_type: input
+        data_type: uint16
+        scale: 0.1
+        precision: 1
+        unit_of_measurement: A
+        device_class: current
+        state_class: measurement
+        scan_interval: 30
+      - name: Wallbox current L2              # unconfirmed
+        unique_id: sungrow_wallbox_current_l2
+        device_address: 2
+        address: 21304
+        input_type: input
+        data_type: uint16
+        scale: 0.1
+        precision: 1
+        unit_of_measurement: A
+        device_class: current
+        state_class: measurement
+        scan_interval: 30
+      - name: Wallbox current L3              # unconfirmed
+        unique_id: sungrow_wallbox_current_l3
+        device_address: 2
+        address: 21306
+        input_type: input
+        data_type: uint16
+        scale: 0.1
+        precision: 1
+        unit_of_measurement: A
+        device_class: current
+        state_class: measurement
+        scan_interval: 30
+
+  # The CHARGING MODE is not stored in the wallbox but in the inverter.
+  # The inverter LAN port accepts only ONE Modbus connection at a time.
+  # If you already use the inverter LAN port (e.g. mkaiser package via LAN), add these
+  # two sensors to that hub instead of creating a second one.
+  - name: sungrow_inverter_lan
+    type: tcp
+    host: INVERTER_LAN_IP     # LAN port of the inverter (not the WiNet-S dongle)
+    port: 502
+    timeout: 5
+    delay: 1
+    sensors:
+      - name: Wallbox charging mode code
+        unique_id: sungrow_wallbox_mode_code
+        device_address: 1
+        address: 33540
+        input_type: holding
+        data_type: uint16
+        scan_interval: 30
+      - name: Wallbox current limit
+        unique_id: sungrow_wallbox_current_limit
+        device_address: 1
+        address: 33544
+        input_type: holding
+        data_type: uint16
+        scale: 0.1            # 160 = 16.0 A
+        precision: 1
+        unit_of_measurement: A
+        device_class: current
+        scan_interval: 300
+
+template:
+  - sensor:
+      # Codes verified by switching the mode in the iSolarCloud app (takes ~1 min to show up)
+      - name: Wallbox charging mode
+        unique_id: sungrow_wallbox_mode
+        icon: mdi:ev-station
+        state: >
+          {% set c = states('sensor.wallbox_charging_mode_code') %}
+          {{ {'160':'Fast charging','161':'PV surplus','162':'Scheduled','163':'Custom'}.get(c, 'Code ' ~ c) }}
+        availability: "{{ has_value('sensor.wallbox_charging_mode_code') }}"
+      - name: Wallbox state
+        unique_id: sungrow_wallbox_state
+        icon: mdi:ev-plug-type2
+        state: >
+          {% set c = states('sensor.wallbox_state_code') %}
+          {{ {'1':'Idle','2':'Standby','3':'Charging','4':'Paused (charger)','5':'Paused (vehicle)','6':'Finished','8':'Disabled','9':'Fault'}.get(c, 'Code ' ~ c) }}
+        availability: "{{ has_value('sensor.wallbox_state_code') }}"
+
+# Monthly / yearly charged energy (survives restarts, resets automatically)
+utility_meter:
+  wallbox_energy_month:
+    name: Wallbox energy month
+    unique_id: sungrow_wallbox_energy_month
+    source: sensor.wallbox_energy_total
+    cycle: monthly
+    periodically_resetting: false
+  wallbox_energy_year:
+    name: Wallbox energy year
+    unique_id: sungrow_wallbox_energy_year
+    source: sensor.wallbox_energy_total
+    cycle: yearly
+    periodically_resetting: false
