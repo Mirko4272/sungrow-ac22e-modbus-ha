@@ -4,9 +4,13 @@
 # Tested on: AC22E-01, firmware LE-01.1E1.001.901.25, Home Assistant 2026.12,
 #            wallbox in WLAN, connected to a Sungrow SH hybrid inverter via RS485.
 #
-# 1. Replace WALLBOX_IP and INVERTER_LAN_IP below.
+# 1. Replace WALLBOX_IP below.
 # 2. Put this file into /config/packages/ (or include it as a package).
-# 3. Check config, restart.
+# 3. Add the two inverter sensors from examples/add_to_inverter_hub.yaml to your
+#    EXISTING inverter hub (one connection to the inverter only!).
+# 4. Check config, restart.
+#
+# Version 1.1 (2027-01-01)
 #
 # Register numbers are the addresses as used by Home Assistant (0-based).
 # Registers marked "unconfirmed" were 0 while idle and still need a charging session to verify.
@@ -113,35 +117,12 @@ modbus:
         state_class: measurement
         scan_interval: 30
 
-  # The CHARGING MODE is not stored in the wallbox but in the inverter.
-  # The inverter LAN port accepts only ONE Modbus connection at a time.
-  # If you already use the inverter LAN port (e.g. mkaiser package via LAN), add these
-  # two sensors to that hub instead of creating a second one.
-  - name: sungrow_inverter_lan
-    type: tcp
-    host: INVERTER_LAN_IP     # LAN port of the inverter (not the WiNet-S dongle)
-    port: 502
-    timeout: 5
-    delay: 1
-    sensors:
-      - name: Wallbox charging mode code
-        unique_id: sungrow_wallbox_mode_code
-        device_address: 1
-        address: 33540
-        input_type: holding
-        data_type: uint16
-        scan_interval: 30
-      - name: Wallbox current limit
-        unique_id: sungrow_wallbox_current_limit
-        device_address: 1
-        address: 33544
-        input_type: holding
-        data_type: uint16
-        scale: 0.1            # 160 = 16.0 A
-        precision: 1
-        unit_of_measurement: A
-        device_class: current
-        scan_interval: 300
+  # The CHARGING MODE and the CURRENT LIMIT are not stored in the wallbox but in the inverter
+  # (holding registers 33540 / 33544, unit 1). Do NOT create a second Modbus hub for the
+  # inverter here: the inverter LAN port accepts only ONE Modbus connection, and a second
+  # client can lock it (see README, "One connection only").
+  # Instead add the two sensors from examples/add_to_inverter_hub.yaml to the hub you
+  # already use for the inverter (e.g. the mkaiser "SungrowSHx" hub).
 
 template:
   - sensor:
