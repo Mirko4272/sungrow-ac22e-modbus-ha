@@ -16,7 +16,7 @@ No cloud, no extra hardware, no custom integration: just the built-in HA `modbus
 | Wallbox | Sungrow AC22E-01, firmware `LE-01.1E1.001.901.25`, connected via **WLAN** |
 | Inverter | Sungrow SH hybrid (10 kW), wallbox connected to it via RS485 |
 | Home Assistant | 2026.12 (HA OS) |
-| Inverter integration | [mkaiser Sungrow-SHx-Inverter-Modbus-Home-Assistant](https://github.com/mkaiser/Sungrow-SHx-Inverter-Modbus-Home-Assistant) via WiNet-S |
+| Inverter integration | [mkaiser Sungrow-SHx-Inverter-Modbus-Home-Assistant](https://github.com/mkaiser/Sungrow-SHx-Inverter-Modbus-Home-Assistant) via the inverter **LAN port** |
 
 If you have a different firmware or setup, please open an issue with your results – that is the most useful thing to collect right now.
 
@@ -36,7 +36,7 @@ If you have a different firmware or setup, please open an issue with your result
    Verified by switching modes in the app; the inverter picks up a change after about one minute.
    Register 21321 in the wallbox stays the same when the mode changes – it is a current value (see below), not the mode.
 3. **Charging current limit** = inverter holding register **33544** in 0.1 A (160 = 16.0 A → 3 × 230 V × 16 A ≈ 11 kW).
-4. The **inverter LAN port accepts only one Modbus connection**. The wallbox accepted a second connection next to HA.
+4. The **inverter LAN port accepts only one Modbus connection** – see [One connection only](#one-connection-only-important) below. The wallbox itself accepted a second connection next to HA.
 5. The wallbox is reported to close idle connections after ~60 s → poll at least one sensor every ≤ 30 s.
 
 ## Registers (HA addresses, 0-based)
@@ -73,6 +73,7 @@ Register meanings for 21302–21321 follow the register list in the
 | File | Purpose |
 |---|---|
 | [`packages/sungrow_wallbox.yaml`](packages/sungrow_wallbox.yaml) | HA package: Modbus sensors, mode/state as text, monthly/yearly utility meters |
+| [`examples/add_to_inverter_hub.yaml`](examples/add_to_inverter_hub.yaml) | The two inverter sensors (mode, current limit) to paste into your existing inverter hub |
 | [`tools/wallbox_scan.sh`](tools/wallbox_scan.sh) | Read-only register scanner (bash only, runs in the HA Terminal add-on) |
 
 ## Installation
@@ -80,14 +81,16 @@ Register meanings for 21302–21321 follow the register list in the
 1. Find the wallbox IP in your router (it is the device in WLAN, not the inverter) and give it a fixed IP.
 2. Optional: test it from the HA terminal: `bash wallbox_scan.sh <WALLBOX_IP> 2`
    – register 21299 should show your total energy (Wh, low word first).
-3. Copy `packages/sungrow_wallbox.yaml` to `/config/packages/`, replace `WALLBOX_IP` and `INVERTER_LAN_IP`.
-   If you already talk to the inverter LAN port, move the two inverter sensors into your existing hub.
-4. Make sure packages are enabled in `configuration.yaml`:
+3. Copy `packages/sungrow_wallbox.yaml` to `/config/packages/` and replace `WALLBOX_IP`.
+4. Add the two inverter sensors from [`examples/add_to_inverter_hub.yaml`](examples/add_to_inverter_hub.yaml)
+   (charging mode 33540, current limit 33544) to the Modbus hub **you already use for the inverter**
+   (mkaiser package: hub `SungrowSHx`). **Do not create a second hub for the inverter.**
+5. Make sure packages are enabled in `configuration.yaml`:
    ```yaml
    homeassistant:
      packages: !include_dir_named packages
    ```
-5. Developer tools → YAML → Check configuration → Restart.
+6. Developer tools → YAML → Check configuration → Restart.
 
 ## How the registers were found
 
@@ -96,6 +99,32 @@ Register meanings for 21302–21321 follow the register list in the
 3. `diff idle.txt after.txt` – whatever changes (besides the clock) is your register.
 
 That is how it turned out that the mode does **not** change anything in the wallbox – and is found in the inverter instead.
+
+## One connection only (important)
+
+The Sungrow inverter **LAN port accepts exactly one Modbus TCP connection**. What happened here:
+
+- Version 1.0 of this package opened a **second hub** to the inverter LAN port for registers 33540/33544.
+  Together with the existing mkaiser hub that meant two clients on a one-client port.
+- After Home Assistant restarts the LAN port then **refused every new connection**
+  (`[Errno 104] Connection reset by peer` / `Connect call failed`) – the TCP connection is accepted
+  and immediately reset on the first request.
+- This state did **not** clear by waiting (more than 13 hours without any access) or by restarting the router
+  (network link down for several minutes). Shutting down/booting via the iSolarCloud app is not expected to help
+  either – according to the manual it only stops the power stage, the communication keeps running.
+- Temporary workaround: the inverter also answers on its second network interface (in this setup an
+  Espressif/WLAN device). It delivers almost everything, but **not** the meter phase voltages/currents
+  (registers 5740–5745) and some version strings.
+
+**Recommendations**
+
+1. Only **one** client per inverter LAN port – put 33540/33544 into your existing hub (that is what v1.1 does).
+2. Do not run test tools (scanners, `nc`, other integrations) against the inverter LAN port while HA is connected.
+3. If several clients need the inverter (HA, evcc, …), put a **Modbus proxy** in between, e.g. the
+   [modbus-proxy add-on](https://github.com/Akulatraxas/ha-modbusproxy): the proxy keeps the one connection to the inverter,
+   all clients talk to the proxy. ⏳ *Being tested here – results will be added.*
+4. To clear a locked LAN port the manual's full disconnect is expected to be needed: stop via app,
+   AC breaker off, DC switch off, battery switch off, wait, switch on again. ⏳ *Result will be added.*
 
 ## Limitations
 
@@ -113,10 +142,21 @@ Wichtigste Erkenntnisse:
 - Die Wallbox antwortet an ihrer **eigenen WLAN-IP auf Port 502, Unit 2** (normales Modbus TCP, kein TLS nötig – getestet mit Firmware LE-01.1E1.001.901.25).
 - Der **Lademodus steht im Wechselrichter**, Holding-Register **33540**: 160 Schnellladen, 161 PV-Überschuss, 162 Terminiert, 163 Benutzerdefiniert.
 - **Ladestrom-Grenze**: Wechselrichter-Register **33544** in 0,1 A.
-- Der LAN-Port des Wechselrichters erlaubt **nur eine** Modbus-Verbindung.
+- Der LAN-Port des Wechselrichters erlaubt **nur eine** Modbus-Verbindung. Deshalb gehören die beiden
+  Wechselrichter-Register **in den vorhandenen Wechselrichter-Hub** (Datei `examples/add_to_inverter_hub.yaml`),
+  **kein zweiter Hub**. Ein zweiter Client hat hier den LAN-Port so blockiert, dass er nach HA-Neustarts jede
+  Verbindung abgewiesen hat (Errno 104) – auch nach vielen Stunden Ruhe und einem Router-Neustart.
+  Für mehrere Clients: Modbus-Proxy dazwischen. Details siehe „One connection only“.
 
-Installation: siehe oben (Schritt 1–5), Register-Tabelle gilt genauso.
+Installation: siehe oben (Schritt 1–6), Register-Tabelle gilt genauso.
 Erfahrungen mit anderen Firmware-Ständen gern als Issue melden.
+
+## Changelog
+
+- **1.1 (2027-01-01)** – inverter registers 33540/33544 moved out of the package into
+  `examples/add_to_inverter_hub.yaml` (no second hub anymore); new section "One connection only";
+  tested setup corrected (inverter via LAN port).
+- **1.0 (2026-12-28)** – first release.
 
 ## License
 
