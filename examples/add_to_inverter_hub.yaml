@@ -1,0 +1,26 @@
+# Add these two sensors to the `sensors:` list of the Modbus hub you ALREADY use
+# for your Sungrow inverter (e.g. the mkaiser package: hub "SungrowSHx").
+# Do not create a second hub for the inverter - the LAN port accepts only one connection.
+#
+# This is NOT a package - do not put this file into /config/packages/.
+# Copy the two list items below (including the leading "- ") into your hub, keep the indentation
+# of the other sensors there. Read-only (holding registers are only read).
+
+      - name: Wallbox charging mode code      # 160 fast, 161 PV surplus, 162 scheduled, 163 custom
+        unique_id: sungrow_wallbox_mode_code
+        device_address: 1                     # inverter unit ID (mkaiser: !secret sungrow_modbus_device_address)
+        address: 33540
+        input_type: holding
+        data_type: uint16
+        scan_interval: 30
+      - name: Wallbox current limit
+        unique_id: sungrow_wallbox_current_limit
+        device_address: 1
+        address: 33544
+        input_type: holding
+        data_type: uint16
+        scale: 0.1                            # 160 = 16.0 A
+        precision: 1
+        unit_of_measurement: A
+        device_class: current
+        scan_interval: 300
