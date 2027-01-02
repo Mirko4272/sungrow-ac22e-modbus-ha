@@ -4,20 +4,20 @@
 # Tested on: AC22E-01, firmware LE-01.1E1.001.901.25, Home Assistant 2026.12,
 #            wallbox in WLAN, connected to a Sungrow SH hybrid inverter via RS485.
 #
-# 1. Replace WALLBOX_IP below.
+# 1. Replace WINET_IP below with the IP of the WiNet-S dongle (it forwards to the wallbox, unit 2).
 # 2. Put this file into /config/packages/ (or include it as a package).
 # 3. Add the two inverter sensors from examples/add_to_inverter_hub.yaml to your
 #    EXISTING inverter hub (one connection to the inverter only!).
 # 4. Check config, restart.
 #
-# Version 1.1 (2027-01-01)
+# Version 1.1.2 (2027-01-02)
 #
 # Register numbers are the addresses as used by Home Assistant (0-based).
 # Registers marked "unconfirmed" were 0 while idle and still need a charging session to verify.
 modbus:
   - name: sungrow_wallbox
     type: tcp
-    host: WALLBOX_IP          # e.g. 192.168.1.50 - the wallbox itself, plain Modbus TCP
+    host: WINET_IP            # e.g. 192.168.1.50 - the WiNet-S dongle, plain Modbus TCP (forwards to the wallbox)
     port: 502
     timeout: 5
     delay: 1
